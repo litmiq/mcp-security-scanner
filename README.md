@@ -42,7 +42,7 @@ jobs:
 | `fail-on-critical` | `true` | Fail if any critical finding is present |
 | `github-token` | `` | Token used only when scanning a remote repo via `repo` |
 
-Outputs: `score`, `grade`, `critical`. The action writes `litmiq-report.json`, `litmiq-report.md` and `litmiq-badge.svg`, and adds the report to the job summary.
+Outputs: `score`, `grade`, `critical`, `sarif`. The action writes `litmiq-report.json`, `litmiq-report.md`, `litmiq-badge.svg` and `litmiq-results.sarif`, and adds the report to the job summary.
 
 ## Command line
 
@@ -52,6 +52,67 @@ python3 litmiq_scan.py --repo modelcontextprotocol/servers --no-fail
 ```
 
 Exit code 1 means the score is below the threshold or a critical finding is present (unless `--allow-critical` or `--no-fail`).
+
+Install from this repository (Python 3.9 or newer, no dependencies):
+
+```bash
+pip install "litmiq @ git+https://github.com/litmiq/mcp-security-scanner@v1.1.0"
+litmiq-scan .                                  # scan the current directory
+litmiq-scan modelcontextprotocol/servers       # scan a public GitHub repository
+litmiq-scan owner/repo --remote                # scan through the public Litmiq API
+litmiq-scan . --format sarif --sarif-out litmiq-results.sarif
+```
+
+With Node.js 18 or newer, the npm package scans public GitHub repositories through the free Litmiq scan API, and local directories with the bundled scanner (needs Python 3):
+
+```bash
+npx --package=https://litmiq.com/cli/litmiq-scan-1.1.0.tgz litmiq-scan modelcontextprotocol/servers
+```
+
+The Python package installs both `litmiq` and `litmiq-scan`, which run the same scanner.
+
+## pre-commit
+
+```yaml
+repos:
+  - repo: https://github.com/litmiq/mcp-security-scanner
+    rev: v1.1.0
+    hooks:
+      - id: litmiq-scan
+```
+
+To change the threshold, override the entry: `entry: litmiq-scan . --threshold 88`.
+
+## GitLab CI/CD
+
+```yaml
+include:
+  - remote: https://litmiq.com/ci/litmiq.gitlab-ci.yml
+```
+
+The job downloads the scanner from litmiq.com, scans the repository, and stores `litmiq-report.json`, `litmiq-report.md` and `litmiq-results.sarif` as job artifacts. Set `LITMIQ_THRESHOLD` to change the minimum passing score.
+
+## Docker
+
+```bash
+docker run --rm -v "$PWD:/src" ghcr.io/litmiq/mcp-security-scanner .
+docker run --rm ghcr.io/litmiq/mcp-security-scanner --repo modelcontextprotocol/servers
+```
+
+## Slack and Discord notifications
+
+The GitHub Action can post the scan summary to a Slack or Discord incoming webhook. Store the webhook URL as a repository secret.
+
+```yaml
+      - uses: litmiq/mcp-security-scanner@v1
+        with:
+          threshold: "70"
+          slack-webhook: ${{ secrets.SLACK_WEBHOOK_URL }}
+          discord-webhook: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          notify-on: failure   # or "always"
+```
+
+Only `https://hooks.slack.com/` and `https://discord.com/api/webhooks/` URLs are used, and a failed notification never fails the build.
 
 ## More from Litmiq
 

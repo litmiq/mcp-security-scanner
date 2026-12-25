@@ -16,7 +16,7 @@ CATEGORIES = {
     "prompt_injection": "Prompt Injection & Tool-Input Surface",
     "secrets": "Credential & Secret Exposure",
     "access": "Unrestricted File / Network / SSRF & Auth Risk",
-    "deprecated_models": "Deprecated / Shutdown Model Risk",
+    "deprecated_models": "Retired Model References",
     "governance": "Supply-Chain & Governance Hygiene",
 }
 SEV_WEIGHT = {"critical": 20, "high": 10, "medium": 4, "low": 1}

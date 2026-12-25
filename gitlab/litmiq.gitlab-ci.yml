@@ -1,0 +1,30 @@
+# Litmiq Agent & MCP Security Scan for GitLab CI/CD.
+# Add to your .gitlab-ci.yml:
+#
+#   include:
+#     - remote: https://litmiq.com/ci/litmiq.gitlab-ci.yml
+#
+# Optional variables:
+#   LITMIQ_THRESHOLD: minimum passing score (default 70)
+#   LITMIQ_ALLOW_CRITICAL: set to "true" to not fail on critical findings
+litmiq-security-scan:
+  image: python:3.12-alpine
+  stage: test
+  variables:
+    LITMIQ_THRESHOLD: "70"
+    LITMIQ_ALLOW_CRITICAL: "false"
+  before_script:
+    - mkdir -p .litmiq
+    - for f in litmiq_scan.py scanner.py badge.py; do wget -q -O ".litmiq/$f" "https://litmiq.com/github-action/$f"; done
+  script:
+    - |
+      set -- .litmiq/litmiq_scan.py . --threshold "$LITMIQ_THRESHOLD" --format all --json-out litmiq-report.json --md-out litmiq-report.md --sarif-out litmiq-results.sarif
+      if [ "$LITMIQ_ALLOW_CRITICAL" = "true" ]; then set -- "$@" --allow-critical; fi
+      python3 "$@"
+  artifacts:
+    when: always
+    paths:
+      - litmiq-report.json
+      - litmiq-report.md
+      - litmiq-results.sarif
+    expire_in: 1 week

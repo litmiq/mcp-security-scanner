@@ -1,15 +1,87 @@
 #!/usr/bin/env python3
-"""Litmiq scan CLI / GitHub Action entrypoint.
+"""Litmiq command-line scanner.
 
-  litmiq_scan.py [PATH]                      scan a local directory
-  litmiq_scan.py --repo owner/repo           scan a public GitHub repo (static, via GitHub API)
-Options: --threshold N (default 70), --format text|json|markdown|all, --json-out F, --md-out F,
-         --badge-out F, --allow-critical, --no-fail
+  litmiq-scan [PATH]                 scan a local directory (default: current directory)
+  litmiq-scan owner/repo             scan a public GitHub repository
+  litmiq-scan --repo owner/repo      same, explicit form
+  litmiq-scan owner/repo --remote    use the public Litmiq scan API (https://litmiq.com/api/scan)
+
+Options: --threshold N (default 70), --format text|json|markdown|sarif|all, --json-out F, --md-out F,
+         --badge-out F, --sarif-out F, --allow-critical, --no-fail, --version
+--sarif-out writes SARIF 2.1.0 for GitHub code scanning (github/codeql-action/upload-sarif).
 Exit code 1 if score < threshold or (critical findings > 0 unless --allow-critical).
+Findings are static pattern-based review signals, not proof of exploitability.
 """
-import argparse, json, os, sys
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import argparse, json, os, re, sys, urllib.error, urllib.parse, urllib.request
+
+__version__ = "1.1.0"
+HERE = os.path.dirname(os.path.abspath(__file__))
+if HERE not in sys.path:
+    sys.path.insert(0, HERE)
 import scanner, badge
+
+API = "https://litmiq.com/api/scan?repo="
+REPO_RE = re.compile(r"^(?:https?://)?(?:www\.)?github\.com/([A-Za-z0-9][A-Za-z0-9-]{0,38})/([A-Za-z0-9._-]{1,100}?)(?:\.git)?/?$"
+                     r"|^([A-Za-z0-9][A-Za-z0-9-]{0,38})/([A-Za-z0-9._-]{1,100})$")
+
+SARIF_LEVEL = {"critical": "error", "high": "error", "medium": "warning", "low": "note"}
+SARIF_SECURITY_SEVERITY = {"critical": "9.5", "high": "8.0", "medium": "5.5", "low": "2.0"}
+
+
+def to_sarif(card):
+    """SARIF 2.1.0 log of Litmiq findings. Findings are static review signals, not proof of exploitability."""
+    rules, rule_index, results = [], {}, []
+    for f in card.get("findings", []):
+        rid = f.get("rule_id") or "LITMIQ"
+        sev = (f.get("severity") or "low").lower()
+        if rid not in rule_index:
+            rule_index[rid] = len(rules)
+            rules.append({
+                "id": rid,
+                "name": rid.replace("-", ""),
+                "shortDescription": {"text": f.get("title") or rid},
+                "fullDescription": {"text": (f.get("title") or rid) + (". Fix: " + f["fix"] if f.get("fix") else "")},
+                "help": {"text": f.get("fix") or "Review this finding.", "markdown": "**Fix:** " + (f.get("fix") or "Review this finding.")},
+                "defaultConfiguration": {"level": SARIF_LEVEL.get(sev, "warning")},
+                "properties": {"tags": ["security", "litmiq", f.get("category") or "general"],
+                               "security-severity": SARIF_SECURITY_SEVERITY.get(sev, "5.0"),
+                               "precision": "medium"},
+            })
+        path = (f.get("file") or "").replace("\\", "/")
+        line = int(f.get("line") or 1)
+        msg = (f.get("title") or rid) + (". Fix: " + f["fix"] if f.get("fix") else "")
+        res = {"ruleId": rid, "ruleIndex": rule_index[rid], "level": SARIF_LEVEL.get(sev, "warning"),
+               "message": {"text": msg},
+               "properties": {"severity": sev, "category": f.get("category")}}
+        loc_uri = path if path else "."
+        region = {"startLine": max(1, line)}
+        if f.get("snippet"):
+            region["snippet"] = {"text": f["snippet"]}
+        res["locations"] = [{"physicalLocation": {"artifactLocation": {"uri": loc_uri, "uriBaseId": "%SRCROOT%"}, "region": region}}]
+        results.append(res)
+    return {
+        "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
+        "version": "2.1.0",
+        "runs": [{
+            "tool": {"driver": {"name": "Litmiq", "version": card.get("scanner_version", "1.0.0"),
+                                "informationUri": "https://litmiq.com/github-action/",
+                                "rules": rules}},
+            "results": results,
+            "invocations": [{"executionSuccessful": True}],
+            "properties": {"litmiqScore": card.get("score"), "litmiqGrade": card.get("grade"),
+                           "note": "Static pattern-based review signals, not proof of exploitability."},
+        }],
+    }
+
+
+def parse_repo(s):
+    m = REPO_RE.match((s or "").strip())
+    if not m:
+        return None
+    owner, repo = (m.group(1), m.group(2)) if m.group(1) else (m.group(3), m.group(4))
+    if repo in (".", ".."):
+        return None
+    return owner + "/" + repo
 
 
 def fetch_github_repo(full_name):
@@ -17,6 +89,28 @@ def fetch_github_repo(full_name):
     gh = build_index.GitHub()
     meta = gh.api(f"/repos/{full_name}")
     return build_index.scan_remote(gh, meta)
+
+
+def fetch_api(full_name):
+    """Scan through the public Litmiq API. Returns the scorecard dict or raises RuntimeError."""
+    req = urllib.request.Request(API + urllib.parse.quote(full_name, safe="/"),
+                                 headers={"User-Agent": "litmiq-cli/" + __version__, "Accept": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=60) as r:
+            card = json.loads(r.read())
+    except urllib.error.HTTPError as e:
+        try:
+            msg = json.loads(e.read()).get("message") or str(e)
+        except Exception:
+            msg = str(e)
+        raise RuntimeError(f"Litmiq API returned {e.code}: {msg}")
+    except (urllib.error.URLError, TimeoutError) as e:
+        raise RuntimeError(f"Could not reach the Litmiq API: {e}")
+    card.setdefault("severity_counts", {"critical": 0, "high": 0, "medium": 0, "low": 0})
+    card.setdefault("findings", [])
+    card.setdefault("files_scanned_count", len(card.get("files_scanned") or []))
+    card.setdefault("scanner_version", "1.0.0")
+    return card
 
 
 def to_markdown(card, threshold, failed, reasons):
@@ -39,21 +133,45 @@ def to_markdown(card, threshold, failed, reasons):
     return "\n".join(lines) + "\n"
 
 
-def main():
-    ap = argparse.ArgumentParser(description="Litmiq Agent & MCP security scan")
-    ap.add_argument("path", nargs="?", default=".")
-    ap.add_argument("--repo")
+def main(argv=None):
+    ap = argparse.ArgumentParser(prog=os.path.basename(sys.argv[0]) if argv is None else None,
+                                 description="Litmiq Agent & MCP security scan")
+    ap.add_argument("path", nargs="?", default=".", help="local directory, or a public GitHub repository as owner/repo")
+    ap.add_argument("--repo", help="public GitHub repository (owner/repo) to scan")
+    ap.add_argument("--remote", action="store_true", help="scan a GitHub repository through the public Litmiq API instead of the GitHub API")
     ap.add_argument("--threshold", type=int, default=70)
-    ap.add_argument("--format", choices=["text", "json", "markdown", "all"], default="text")
+    ap.add_argument("--format", choices=["text", "json", "markdown", "sarif", "all"], default="text")
     ap.add_argument("--json-out")
     ap.add_argument("--md-out")
     ap.add_argument("--badge-out")
+    ap.add_argument("--sarif-out", help="write SARIF 2.1.0 results for GitHub code scanning")
     ap.add_argument("--allow-critical", action="store_true")
     ap.add_argument("--no-fail", action="store_true")
-    a = ap.parse_args()
-    card = fetch_github_repo(a.repo) if a.repo else scanner.scan_directory(a.path)
-    if a.repo:
-        card["repo"] = a.repo
+    ap.add_argument("--version", action="version", version="litmiq-scan " + __version__)
+    a = ap.parse_args(argv)
+    repo = a.repo
+    if not repo and a.path != "." and not os.path.exists(a.path):
+        repo = parse_repo(a.path)
+        if not repo:
+            print(f"litmiq-scan: '{a.path}' is not a directory or a GitHub repository (owner/repo).", file=sys.stderr)
+            sys.exit(2)
+    if repo:
+        repo = parse_repo(repo) or repo
+    try:
+        if repo and a.remote:
+            card = fetch_api(repo)
+        elif repo:
+            card = fetch_github_repo(repo)
+        else:
+            if a.remote:
+                print("litmiq-scan: --remote only applies to GitHub repositories.", file=sys.stderr)
+                sys.exit(2)
+            card = scanner.scan_directory(a.path)
+    except RuntimeError as e:
+        print("litmiq-scan: " + str(e), file=sys.stderr)
+        sys.exit(2)
+    if repo:
+        card["repo"] = repo
     reasons = []
     if card["score"] < a.threshold:
         reasons.append(f"score {card['score']} < threshold {a.threshold}")
@@ -67,10 +185,14 @@ def main():
         open(a.md_out, "w").write(md)
     if a.badge_out:
         badge.write_badge(card["grade"], a.badge_out)
+    if a.sarif_out:
+        json.dump(to_sarif(card), open(a.sarif_out, "w"), indent=2)
     if a.format == "json":
         print(json.dumps(card, indent=2))
     elif a.format == "markdown":
         print(md)
+    elif a.format == "sarif":
+        print(json.dumps(to_sarif(card), indent=2))
     else:
         sc = card["severity_counts"]
         print(f"Litmiq score {card['score']}/100  grade {card['grade']}  "
@@ -88,7 +210,13 @@ def main():
     if out:
         with open(out, "a") as fh:
             fh.write(f"score={card['score']}\ngrade={card['grade']}\ncritical={card['severity_counts']['critical']}\n")
+            if a.sarif_out:
+                fh.write(f"sarif={a.sarif_out}\n")
     sys.exit(1 if failed and not a.no_fail else 0)
+
+
+def cli():
+    main()
 
 
 if __name__ == "__main__":

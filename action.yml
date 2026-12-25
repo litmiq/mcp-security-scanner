@@ -25,6 +25,18 @@ inputs:
     description: "Token used only when scanning a remote repo via --repo"
     required: false
     default: ""
+  slack-webhook:
+    description: "Optional Slack incoming webhook URL (store it as a secret). Posts the scan summary."
+    required: false
+    default: ""
+  discord-webhook:
+    description: "Optional Discord incoming webhook URL (store it as a secret). Posts the scan summary."
+    required: false
+    default: ""
+  notify-on:
+    description: "When to send webhook notifications: failure (default) or always"
+    required: false
+    default: "failure"
 outputs:
   score:
     description: "Litmiq score (0-100)"
@@ -35,6 +47,9 @@ outputs:
   critical:
     description: "Number of critical findings"
     value: ${{ steps.scan.outputs.critical }}
+  sarif:
+    description: "Path to the SARIF 2.1.0 results file (litmiq-results.sarif) for github/codeql-action/upload-sarif"
+    value: ${{ steps.scan.outputs.sarif }}
 runs:
   using: "composite"
   steps:
@@ -48,7 +63,17 @@ runs:
         LITMIQ_FAIL_CRIT: ${{ inputs.fail-on-critical }}
         GITHUB_TOKEN: ${{ inputs.github-token }}
       run: |
-        args=(--threshold "$LITMIQ_THRESHOLD" --format all --json-out litmiq-report.json --md-out litmiq-report.md --badge-out litmiq-badge.svg)
+        args=(--threshold "$LITMIQ_THRESHOLD" --format all --json-out litmiq-report.json --md-out litmiq-report.md --badge-out litmiq-badge.svg --sarif-out litmiq-results.sarif)
         if [ -n "$LITMIQ_REPO" ]; then args+=(--repo "$LITMIQ_REPO"); else args+=("$LITMIQ_PATH"); fi
         if [ "$LITMIQ_FAIL_CRIT" != "true" ]; then args+=(--allow-critical); fi
         python3 "$GITHUB_ACTION_PATH/litmiq_scan.py" "${args[@]}"
+    - name: Notify Slack or Discord
+      if: ${{ always() && (inputs.slack-webhook != '' || inputs.discord-webhook != '') }}
+      shell: bash
+      env:
+        LITMIQ_SLACK_WEBHOOK: ${{ inputs.slack-webhook }}
+        LITMIQ_DISCORD_WEBHOOK: ${{ inputs.discord-webhook }}
+        LITMIQ_NOTIFY_ON: ${{ inputs.notify-on }}
+        LITMIQ_THRESHOLD: ${{ inputs.threshold }}
+        LITMIQ_FAIL_CRIT: ${{ inputs.fail-on-critical }}
+      run: python3 "$GITHUB_ACTION_PATH/notify_webhook.py" || true

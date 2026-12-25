@@ -1,0 +1,14 @@
+# pre-commit hooks for the Litmiq MCP and AI agent security scanner.
+# Usage in .pre-commit-config.yaml:
+#   repos:
+#     - repo: https://github.com/litmiq/mcp-security-scanner
+#       rev: v1.1.0
+#       hooks:
+#         - id: litmiq-scan
+- id: litmiq-scan
+  name: Litmiq MCP and AI agent security scan
+  description: Static security scan that fails when the Litmiq score is below the threshold (default 70) or a critical finding is present.
+  entry: litmiq-scan . --threshold 70
+  language: python
+  pass_filenames: false
+  always_run: true

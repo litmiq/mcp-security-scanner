@@ -1,0 +1,9 @@
+__pycache__/
+build/
+dist/
+*.egg-info/
+*.tgz
+.litmiq/
+litmiq-report.*
+litmiq-results.sarif
+litmiq-badge.svg
