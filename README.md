@@ -17,6 +17,34 @@ Findings are pattern-based review signals, not proof of exploitability and not a
 
 It reads TypeScript, JavaScript, Python and Go source plus repository metadata. Python 3 standard library only, no dependencies.
 
+## pre-commit hook for MCP configs and manifests
+
+```yaml
+# .pre-commit-config.yaml
+repos:
+  - repo: https://github.com/litmiq/mcp-security-scanner
+    rev: v1.1.2
+    hooks:
+      - id: litmiq-mcp-scan
+```
+
+`litmiq-mcp-scan` reads the changed MCP configs (`mcp.json`, `.mcp.json`, `.cursor/mcp.json`, `.vscode/mcp.json`, `claude_desktop_config.json`) and manifests (`package.json`, `pyproject.toml`, `requirements*.txt`). It works offline and sends nothing anywhere. A commit is blocked when a finding is high or critical. Change that with `args: [--fail-on, medium]`.
+
+| Rule | Severity | Pattern |
+| --- | --- | --- |
+| MCP-CFG-001 | critical | Secret in plain text in env, headers, arguments or a URL (the value is never printed) |
+| MCP-CFG-002 | high | Remote server over plain http |
+| MCP-CFG-003 | critical | Command that downloads a script and pipes it to a shell |
+| MCP-CFG-004 | medium | npx, uvx or similar without an exact version |
+| MCP-CFG-005 | high | Container with --privileged, the Docker socket or the whole host disk |
+| MCP-CFG-006 | high | Filesystem server with access to a whole home folder or disk |
+| MCP-CFG-007 | high | Every tool approved automatically |
+| MCP-DEP-001 | low | Dependency that accepts any version |
+| MCP-DEP-002 | medium | Dependency from a repository without a fixed commit |
+| MCP-DEP-003 | critical | Install script that pipes a download to a shell |
+
+The older `litmiq-scan` hook grades the source code of the whole repository. You can use both. Without pre-commit, run `litmiq-mcp-scan` in a project folder.
+
 ## GitHub Action
 
 ```yaml

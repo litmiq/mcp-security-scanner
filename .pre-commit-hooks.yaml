@@ -2,9 +2,10 @@
 # Usage in .pre-commit-config.yaml:
 #   repos:
 #     - repo: https://github.com/litmiq/mcp-security-scanner
-#       rev: v1.1.0
+#       rev: v1.1.2
 #       hooks:
-#         - id: litmiq-scan
+#         - id: litmiq-mcp-scan   # MCP configs and manifests, only when they change
+#         - id: litmiq-scan       # source code, whole repository
 - id: litmiq-scan
   name: Litmiq MCP and AI agent security scan
   description: Static security scan that fails when the Litmiq score is below the threshold (default 70) or a critical finding is present.
@@ -12,3 +13,10 @@
   language: python
   pass_filenames: false
   always_run: true
+- id: litmiq-mcp-scan
+  name: Litmiq MCP config and manifest check
+  description: Checks MCP client configs and dependency manifests for plain-text secrets, unpinned servers and unsafe settings. Runs locally, sends nothing.
+  entry: litmiq-mcp-scan
+  language: python
+  files: (?i)(^|/)(\.?mcp|mcp_config|mcp_settings|cline_mcp_settings|claude_desktop_config|mcp-config|server|package)\.json$|(^|/)pyproject\.toml$|(^|/)requirements[^/]*\.txt$
+  exclude: (^|/)node_modules/

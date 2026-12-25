@@ -30,6 +30,7 @@ Source = "https://github.com/litmiq/mcp-security-scanner"
 [project.scripts]
 litmiq = "litmiq_scan:cli"
 litmiq-scan = "litmiq_scan:cli"
+litmiq-mcp-scan = "litmiq_mcp_scan:cli"
 
 [tool.setuptools]
-py-modules = ["litmiq_scan", "scanner", "badge", "build_index"]
+py-modules = ["litmiq_scan", "scanner", "badge", "build_index", "litmiq_mcp_scan"]
