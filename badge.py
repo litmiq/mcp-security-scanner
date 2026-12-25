@@ -3,7 +3,7 @@
 import sys
 from xml.sax.saxutils import escape
 
-COLORS = {"A+": "#1F9D55", "A": "#34C759", "B": "#5558E6", "C": "#E0A100", "D": "#F08A24", "F": "#E5484D", "?": "#8E8E93"}
+COLORS = {"A+": "#1A7F45", "A": "#1E863A", "B": "#2563EB", "C": "#946200", "D": "#B4530A", "F": "#D32F34", "?": "#6E6E73"}
 CHAR_W = 6.6  # approx width per char at 11px SF font
 
 

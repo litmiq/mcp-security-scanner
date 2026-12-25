@@ -3,7 +3,7 @@ description: "Security scan for MCP servers and AI agents. Fails CI when the Lit
 author: "Litmiq"
 branding:
   icon: "shield"
-  color: "purple"
+  color: "green"
 inputs:
   path:
     description: "Local path to scan"
