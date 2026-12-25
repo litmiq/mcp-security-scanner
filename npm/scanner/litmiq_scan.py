@@ -7,14 +7,14 @@
   litmiq-scan owner/repo --remote    use the public Litmiq scan API (https://litmiq.com/api/scan)
 
 Options: --threshold N (default 70), --format text|json|markdown|sarif|all, --json-out F, --md-out F,
-         --badge-out F, --sarif-out F, --allow-critical, --no-fail, --version
+         --badge-out F, --sarif-out F, --codequality-out F, --gitlab-sast-out F, --allow-critical, --no-fail, --version
 --sarif-out writes SARIF 2.1.0 for GitHub code scanning (github/codeql-action/upload-sarif).
 Exit code 1 if score < threshold or (critical findings > 0 unless --allow-critical).
 Findings are static pattern-based review signals, not proof of exploitability.
 """
-import argparse, json, os, re, sys, urllib.error, urllib.parse, urllib.request
+import argparse, datetime, hashlib, json, os, posixpath, re, sys, urllib.error, urllib.parse, urllib.request
 
-__version__ = "1.1.0"
+__version__ = "1.2.0"
 HERE = os.path.dirname(os.path.abspath(__file__))
 if HERE not in sys.path:
     sys.path.insert(0, HERE)
@@ -28,9 +28,47 @@ SARIF_LEVEL = {"critical": "error", "high": "error", "medium": "warning", "low":
 SARIF_SECURITY_SEVERITY = {"critical": "9.5", "high": "8.0", "medium": "5.5", "low": "2.0"}
 
 
-def to_sarif(card):
+def join_prefix(prefix, path):
+    """Path from the repository root for a finding in a scanned subdirectory."""
+    prefix = (prefix or "").replace("\\", "/")
+    return posixpath.normpath(posixpath.join(prefix, path)) if prefix not in ("", ".", "./") and not prefix.startswith("/") else path
+
+
+def fingerprints(card):
+    """Ordered {fingerprint: finding}. Based on rule, file and line text, not the line number, so moved code keeps its identity."""
+    out, seen = {}, {}
+    for f in card.get("findings", []):
+        base = "\0".join([f.get("rule_id") or "", f.get("file") or "", " ".join((f.get("snippet") or "").split())])
+        n = seen[base] = seen.get(base, 0) + 1
+        out[hashlib.sha256((base + "\0" + str(n)).encode()).hexdigest()] = f
+    return out
+
+
+def to_codequality(card, prefix=""):
+    """GitLab Code Quality report. Repository-level findings have no file, so they stay in the Markdown and JSON reports."""
+    level = {"critical": "blocker", "high": "critical", "medium": "major", "low": "minor"}
+    return [{"description": f["title"] + (". Fix: " + f["fix"] if f.get("fix") else ""), "check_name": f["rule_id"], "fingerprint": k,
+             "severity": level.get(f["severity"], "info"), "location": {"path": join_prefix(prefix, f["file"]), "lines": {"begin": max(1, int(f.get("line") or 1))}}}
+            for k, f in fingerprints(card).items() if f.get("file")]
+
+
+def to_gitlab_sast(card, prefix=""):
+    """GitLab SAST report, schema 15.2.x."""
+    now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
+    tool = {"id": "litmiq", "name": "Litmiq", "version": __version__, "vendor": {"name": "Litmiq"}, "url": "https://litmiq.com/"}
+    vulns = [{"id": k, "name": f["title"][:255], "description": f["title"] + ". This is a static review signal, not proof of exploitability.",
+              "severity": f["severity"].capitalize(), **({"solution": f["fix"]} if f.get("fix") else {}),
+              "location": {"file": join_prefix(prefix, f["file"]), "start_line": max(1, int(f.get("line") or 1))},
+              "identifiers": [{"type": "litmiq_rule_id", "name": "Litmiq " + f["rule_id"], "value": f["rule_id"]}]}
+             for k, f in fingerprints(card).items() if f.get("file")]
+    return {"version": "15.2.1", "schema": "https://gitlab.com/gitlab-org/security-products/security-report-schemas/-/raw/v15.2.1/dist/sast-report-format.json",
+            "scan": {"type": "sast", "status": "success", "start_time": now, "end_time": now, "analyzer": tool, "scanner": tool}, "vulnerabilities": vulns}
+
+
+def to_sarif(card, prefix=""):
     """SARIF 2.1.0 log of Litmiq findings. Findings are static review signals, not proof of exploitability."""
     rules, rule_index, results = [], {}, []
+    prints = {id(f): k for k, f in fingerprints(card).items()}
     for f in card.get("findings", []):
         rid = f.get("rule_id") or "LITMIQ"
         sev = (f.get("severity") or "low").lower()
@@ -53,11 +91,12 @@ def to_sarif(card):
         res = {"ruleId": rid, "ruleIndex": rule_index[rid], "level": SARIF_LEVEL.get(sev, "warning"),
                "message": {"text": msg},
                "properties": {"severity": sev, "category": f.get("category")}}
-        loc_uri = path if path else "."
+        loc_uri = join_prefix(prefix, path) if path else "."
         region = {"startLine": max(1, line)}
         if f.get("snippet"):
             region["snippet"] = {"text": f["snippet"]}
         res["locations"] = [{"physicalLocation": {"artifactLocation": {"uri": loc_uri, "uriBaseId": "%SRCROOT%"}, "region": region}}]
+        res["partialFingerprints"] = {"litmiqFingerprint/v1": prints[id(f)]}
         results.append(res)
     return {
         "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
@@ -145,6 +184,9 @@ def main(argv=None):
     ap.add_argument("--md-out")
     ap.add_argument("--badge-out")
     ap.add_argument("--sarif-out", help="write SARIF 2.1.0 results for GitHub code scanning")
+    ap.add_argument("--codequality-out", help="write a GitLab Code Quality report")
+    ap.add_argument("--gitlab-sast-out", help="write a GitLab SAST report")
+    ap.add_argument("--path-prefix", default="", help="path from the repository root to the scanned directory, used in SARIF and GitLab reports")
     ap.add_argument("--allow-critical", action="store_true")
     ap.add_argument("--no-fail", action="store_true")
     ap.add_argument("--version", action="version", version="litmiq-scan " + __version__)
@@ -186,13 +228,17 @@ def main(argv=None):
     if a.badge_out:
         badge.write_badge(card["grade"], a.badge_out)
     if a.sarif_out:
-        json.dump(to_sarif(card), open(a.sarif_out, "w"), indent=2)
+        json.dump(to_sarif(card, a.path_prefix), open(a.sarif_out, "w"), indent=2)
+    if a.codequality_out:
+        json.dump(to_codequality(card, a.path_prefix), open(a.codequality_out, "w"), indent=2)
+    if a.gitlab_sast_out:
+        json.dump(to_gitlab_sast(card, a.path_prefix), open(a.gitlab_sast_out, "w"), indent=2)
     if a.format == "json":
         print(json.dumps(card, indent=2))
     elif a.format == "markdown":
         print(md)
     elif a.format == "sarif":
-        print(json.dumps(to_sarif(card), indent=2))
+        print(json.dumps(to_sarif(card, a.path_prefix), indent=2))
     else:
         sc = card["severity_counts"]
         print(f"Litmiq score {card['score']}/100  grade {card['grade']}  "

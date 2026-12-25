@@ -68,9 +68,37 @@ jobs:
 | `repo` | `` | Optional public GitHub repository (`owner/repo`) to scan instead of the local path |
 | `threshold` | `70` | Minimum passing score (0-100) |
 | `fail-on-critical` | `true` | Fail if any critical finding is present |
+| `pr-comment` | `false` | Post one pull request comment and update it on each push |
+| `upload-sarif` | `false` | Upload the results to GitHub code scanning |
 | `github-token` | `` | Token used only when scanning a remote repo via `repo` |
 
 Outputs: `score`, `grade`, `critical`, `sarif`. The action writes `litmiq-report.json`, `litmiq-report.md`, `litmiq-badge.svg` and `litmiq-results.sarif`, and adds the report to the job summary.
+
+### Pull request comments and code scanning
+
+Both are off by default. Turn them on and give the job the permissions they need:
+
+```yaml
+name: Litmiq security scan
+on: [push, pull_request]
+permissions:
+  contents: read
+  pull-requests: write     # for pr-comment
+  security-events: write   # for upload-sarif
+jobs:
+  litmiq:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: litmiq/mcp-security-scanner@v1
+        with:
+          pr-comment: "true"
+          upload-sarif: "true"
+```
+
+The comment shows the grade, the change against the base branch, and which findings are new or no longer present. Later pushes update the same comment. It never quotes source lines, because a finding can sit next to a secret.
+
+Pull requests from forks get a read-only token, so the comment and the upload are skipped there and the scan still runs. Code scanning is free for public repositories. Private repositories need GitHub Code Security.
 
 ## Command line
 
@@ -84,7 +112,7 @@ Exit code 1 means the score is below the threshold or a critical finding is pres
 Install from this repository (Python 3.9 or newer, no dependencies):
 
 ```bash
-pip install "litmiq @ git+https://github.com/litmiq/mcp-security-scanner@v1.1.0"
+pip install "litmiq @ git+https://github.com/litmiq/mcp-security-scanner@v1.2.0"
 litmiq-scan .                                  # scan the current directory
 litmiq-scan modelcontextprotocol/servers       # scan a public GitHub repository
 litmiq-scan owner/repo --remote                # scan through the public Litmiq API
@@ -104,7 +132,7 @@ The Python package installs both `litmiq` and `litmiq-scan`, which run the same 
 ```yaml
 repos:
   - repo: https://github.com/litmiq/mcp-security-scanner
-    rev: v1.1.0
+    rev: v1.2.0
     hooks:
       - id: litmiq-scan
 ```
@@ -115,10 +143,10 @@ To change the threshold, override the entry: `entry: litmiq-scan . --threshold 8
 
 ```yaml
 include:
-  - remote: https://litmiq.com/ci/litmiq.gitlab-ci.yml
+  - remote: https://raw.githubusercontent.com/litmiq/gitlab-ci-litmiq/v1.0.0/templates/scan.yml
 ```
 
-The job downloads the scanner from litmiq.com, scans the repository, and stores `litmiq-report.json`, `litmiq-report.md` and `litmiq-results.sarif` as job artifacts. Set `LITMIQ_THRESHOLD` to change the minimum passing score.
+Findings appear in the merge request's Code Quality widget, and a SAST report is saved for GitLab Ultimate. Settings and details: [litmiq/gitlab-ci-litmiq](https://github.com/litmiq/gitlab-ci-litmiq).
 
 ## Docker
 
