@@ -37,6 +37,14 @@ inputs:
     description: "When to send webhook notifications: failure (default) or always"
     required: false
     default: "failure"
+  pr-comment:
+    description: "Set to true to post one pull request comment with the grade, findings and the change against the base branch, updated on each push. Needs pull-requests: write"
+    required: false
+    default: "false"
+  upload-sarif:
+    description: "Set to true to upload the results to GitHub code scanning. Needs security-events: write"
+    required: false
+    default: "false"
 outputs:
   score:
     description: "Litmiq score (0-100)"
@@ -64,9 +72,37 @@ runs:
         GITHUB_TOKEN: ${{ inputs.github-token }}
       run: |
         args=(--threshold "$LITMIQ_THRESHOLD" --format all --json-out litmiq-report.json --md-out litmiq-report.md --badge-out litmiq-badge.svg --sarif-out litmiq-results.sarif)
-        if [ -n "$LITMIQ_REPO" ]; then args+=(--repo "$LITMIQ_REPO"); else args+=("$LITMIQ_PATH"); fi
+        if [ -n "$LITMIQ_REPO" ]; then args+=(--repo "$LITMIQ_REPO"); else args+=("$LITMIQ_PATH" --path-prefix "$LITMIQ_PATH"); fi
         if [ "$LITMIQ_FAIL_CRIT" != "true" ]; then args+=(--allow-critical); fi
         python3 "$GITHUB_ACTION_PATH/litmiq_scan.py" "${args[@]}"
+    - name: Upload results to code scanning
+      if: ${{ always() && inputs.upload-sarif == 'true' && inputs.repo == '' && steps.scan.outputs.sarif != '' }}
+      continue-on-error: true
+      uses: github/codeql-action/upload-sarif@v4
+      with:
+        sarif_file: ${{ steps.scan.outputs.sarif }}
+        category: litmiq
+    - name: Scan the base branch
+      id: base
+      if: ${{ always() && inputs.pr-comment == 'true' && github.event.pull_request && steps.scan.outputs.score != '' }}
+      continue-on-error: true
+      shell: bash
+      env:
+        LITMIQ_PATH: ${{ inputs.path }}
+        LITMIQ_REPO: ${{ inputs.repo }}
+        LITMIQ_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+      run: bash "$GITHUB_ACTION_PATH/scan_base.sh"
+    - name: Comment on the pull request
+      if: ${{ always() && inputs.pr-comment == 'true' && github.event.pull_request && steps.scan.outputs.score != '' }}
+      shell: bash
+      env:
+        GITHUB_TOKEN: ${{ github.token }}
+        LITMIQ_PATH: ${{ inputs.path }}
+        LITMIQ_REPO: ${{ inputs.repo }}
+        LITMIQ_THRESHOLD: ${{ inputs.threshold }}
+        LITMIQ_FAIL_CRIT: ${{ inputs.fail-on-critical }}
+        LITMIQ_BASE_REPORT: ${{ steps.base.outputs.report }}
+      run: python3 "$GITHUB_ACTION_PATH/pr_comment.py" || true
     - name: Notify Slack or Discord
       if: ${{ always() && (inputs.slack-webhook != '' || inputs.discord-webhook != '') }}
       shell: bash

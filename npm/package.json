@@ -1,6 +1,6 @@
 {
   "name": "litmiq-scan",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Command-line security scan for public MCP server and AI agent repositories, powered by Litmiq. Grades A+ to F and exits non-zero below a threshold.",
   "keywords": [
     "mcp",

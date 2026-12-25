@@ -9,7 +9,7 @@ Findings are pattern-based signals for human review, not proof of exploitability
 """
 import json, os, re
 
-SCANNER_VERSION = "1.0.0"
+SCANNER_VERSION = "1.1.1"
 
 CATEGORIES = {
     "execution": "Command / Code Execution Risk",
@@ -131,6 +131,109 @@ UNPINNED_RES = [
 ]
 
 
+
+# ---- v1.1.1 false-positive guards (Dec 24 2026) ----
+# ACC-004: "0.0.0.0" that is only compared, listed in a guard/classification set, or used as a
+# dict key is not a bind. Real binds (host = "0.0.0.0", listen(..., "0.0.0.0"), default="0.0.0.0") stay flagged.
+ACC004_NOT_BIND_RES = [
+    re.compile(r"(?:===|!==|==|!=)\s*[\"']0\.0\.0\.0[\"']"),
+    re.compile(r"[\"']0\.0\.0\.0[\"']\s*(?:===|!==|==|!=)"),
+    re.compile(r"\b(?:in|not\s+in)\s*[\(\[\{][^\)\]\}]*[\"']0\.0\.0\.0[\"']"),
+    re.compile(r"\.(?:has|includes|contains)\s*\(\s*[\"']?0\.0\.0\.0"),
+    re.compile(r"\b(?:frozenset|set|Set)\s*\(\s*[\[\{][^\)\]\}]*[\"']0\.0\.0\.0[\"']"),
+    re.compile(r"\{[^}]*[\"']0\.0\.0\.0[\"']\s*:"),
+]
+
+
+def acc004_not_bind(line):
+    return any(rx.search(line) for rx in ACC004_NOT_BIND_RES)
+
+
+# ACC-006: a client-side record that describes a remote MCP server (a "type"/"transport" field
+# next to the server "url") or a client transport import is not a server listening on HTTP/SSE.
+CLIENT_TRANSPORT_IMPORT_RE = re.compile(r"mcp[./]client[./](?:streamable_http|sse)|client/streamableHttp|StreamableHTTPClientTransport|SSEClientTransport")
+CLIENT_RECORD_FIELD_RE = re.compile(r"[\"']?(?:type|transport|transportType|transport_type)[\"']?\s*[:=]\s*[\"'](?:streamable[-_]http|sse|http)[\"']\s*,?\s*$")
+CLIENT_RECORD_URL_RE = re.compile(r"[\"']?(?:url|server_?url|endpoint|uri)[\"']?\s*[:=]\s*\S")
+BARE_STRING_RE = re.compile(r"^[\"'][^\"']*\s[^\"']*[\"']\s*[,)]?\s*$")  # quoted prose (contains whitespace), e.g. an assertion message
+CLIENT_ASSERT_RE = re.compile(r"(?:===|==|!==|!=)\s*['\"](?:streamable[-_]http|sse|http)['\"]|['\"](?:streamable[-_]http|sse|http)['\"]\s*(?:===|==|!==|!=)|streamable_?http_client\s*\(")
+
+
+def acc006_client_side(lines, i):
+    """lines: file lines, i: 0-based index of the matched line."""
+    line = lines[i]
+    if CLIENT_TRANSPORT_IMPORT_RE.search(line):
+        return True
+    if CLIENT_ASSERT_RE.search(line):
+        return True
+    if BARE_STRING_RE.match(line.strip()):  # assertion message or prose string, not a transport setup
+        return True
+    if CLIENT_RECORD_FIELD_RE.search(line.strip()):
+        lo, hi = max(0, i - 3), min(len(lines), i + 4)
+        for j in range(lo, hi):
+            if j != i and CLIENT_RECORD_URL_RE.search(lines[j].strip()):
+                return True
+    return False
+
+
+# ACC-003: fetch(url) where url is built in the same file from a fixed base (a literal URL, a
+# constant holding one, or an env var with a literal default) is not a caller-supplied URL.
+ACC003_ARG_RE = re.compile(r"(?:\bfetch|axios(?:\.\w+)?|requests\.(?:get|post|put|delete|request)|httpx\.(?:get|post|request)|http\.Get|urlopen)\s*\(\s*(?:f?[\"'][^\"']*[\"']\s*\+\s*)?(url|uri|endpoint|target_?url)\b")
+FIXED_BASE_RES = [
+    re.compile(r"=\s*\(?\s*[\"']https?://"),
+    re.compile(r"=\s*\(?\s*(?:process\.env(?:\.\w+|\[[\"']\w+[\"']\])|os\.environ\.get\([^)]*\)|os\.getenv\([^)]*\)|os\.environ\[[^\]]*\])\s*(?:\|\||,|\?\?)\s*[\"']https?://"),
+    re.compile(r"[:=]\s*[\"']https?://"),  # object literal / config default such as { baseUrl: "https://api.example.com" }
+]
+TAINTED_RE = re.compile(r"\b(?:args|params|arguments|input|request|req|payload|body|options|opts)\b\s*(?:\.|\[)(?!\s*(?:path|searchParams)\b)")
+
+
+def _name_has_fixed_base(name, text):
+    for m in re.finditer(r"\b" + re.escape(name) + r"\b\s*[:=][^\n]*", text):
+        seg = m.group(0)
+        if any(rx.search(seg) for rx in FIXED_BASE_RES):
+            return True
+    return False
+
+
+def _rhs_fixed(rhs, text, depth=0):
+    rhs = rhs.strip()
+    if TAINTED_RE.search(rhs):
+        return False
+    if re.match(r"f?[\"']https?://", rhs):
+        return True
+    m = re.match(r"new\s+URL\s*\(\s*(?:[\"']https?://|`https?://)", rhs)
+    if m:
+        return True
+    m = re.match(r"new\s+URL\s*\(\s*(?:`\$\{\s*)?(?:this\.)?([A-Za-z_]\w*)", rhs)
+    if m and depth < 2:
+        return _name_has_fixed_base(m.group(1), text)
+    m = re.match(r"\[\s*(?:this\.)?([A-Za-z_]\w*)", rhs)  # [this.baseUrl, ...parts].join("/")
+    if m and depth < 2:
+        return _name_has_fixed_base(m.group(1), text)
+    m = re.match(r"f?[\"']\{(\w+)\}", rhs)  # f"{BASE}/..."
+    if m and depth < 2:
+        return _name_has_fixed_base(m.group(1), text)
+    m = re.match(r"(?:this\.)?([A-Za-z_]\w*)\s*(?:\+|$)\s*$", rhs)
+    if m and depth < 2:
+        return _name_has_fixed_base(m.group(1), text)
+    m = re.match(r"(?:this\.)?([A-Z][A-Z0-9_]*)\b", rhs)
+    if m and depth < 2:
+        return _name_has_fixed_base(m.group(1), text)
+    return False
+
+
+def acc003_fixed_target(lines, i, line, text):
+    m = ACC003_ARG_RE.search(line)
+    if not m:
+        return False
+    ident = m.group(1)
+    assign = re.compile(r"\b" + re.escape(ident) + r"\s*=\s*(?!=)(.+)")
+    for j in range(i - 1, -1, -1):  # nearest earlier assignment in the same file
+        a = assign.search(lines[j])
+        if a and not lines[j].strip().startswith(("//", "#", "*")):
+            return _rhs_fixed(a.group(1), text)
+    # no local assignment: the name may be a module constant or a parameter; only a fixed module constant clears it
+    return _name_has_fixed_base(ident.upper(), text) if ident.islower() and _name_has_fixed_base(ident.upper(), text) else False
+
 def grade_for(score):
     for g, lo in GRADE_BANDS:
         if score >= lo:
@@ -182,10 +285,11 @@ def scan_files(files, tree_paths=None, license_present=None, repo_label=None):
         scanned.append(path)
         if AUTH_RE.search(text):
             auth_seen = True
-        for i, line in enumerate(text.splitlines(), 1):
+        lines = text.splitlines()
+        for i, line in enumerate(lines, 1):
             if len(line) > 2000 or _is_comment(line):
                 continue
-            if not is_test and HTTP_TRANSPORT_RE.search(line):
+            if not is_test and HTTP_TRANSPORT_RE.search(line) and not acc006_client_side(lines, i - 1):
                 http_hits.append((path, i, line))
             for rid, cat, sev, langs, rx, title, fix in RULES:
                 if langs and langs != lang:
@@ -195,6 +299,10 @@ def scan_files(files, tree_paths=None, license_present=None, repo_label=None):
                 if rid in ("SEC-001", "SEC-004") and PLACEHOLDER_RE.search(line):
                     continue
                 if rid == "ACC-004" and is_test:
+                    continue
+                if rid == "ACC-004" and acc004_not_bind(line):
+                    continue
+                if rid == "ACC-003" and acc003_fixed_target(lines, i - 1, line, text):
                     continue
                 sev_eff = "medium" if (is_test and sev in ("critical", "high")) else sev
                 findings.append(_finding(rid, path, i, line, sev_eff, is_test))

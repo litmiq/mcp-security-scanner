@@ -11,7 +11,7 @@ const fs = require("fs");
 const path = require("path");
 const { spawnSync } = require("child_process");
 
-const VERSION = "1.1.0";
+const VERSION = "1.2.0";
 const API = "https://litmiq.com/api/scan?repo=";
 const LEVEL = { critical: "error", high: "error", medium: "warning", low: "note" };
 const SEV = { critical: "9.5", high: "8.0", medium: "5.5", low: "2.0" };
