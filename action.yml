@@ -1,5 +1,5 @@
 name: "Litmiq Agent & MCP Security Scan"
-description: "Static security and reliability scan for MCP servers and AI agents. Fails CI when the score is below a threshold or critical findings exist."
+description: "Security scan for MCP servers and AI agents. Fails CI when the Litmiq score drops below your threshold."
 author: "Litmiq"
 branding:
   icon: "shield"
