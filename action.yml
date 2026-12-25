@@ -1,0 +1,54 @@
+name: "Litmiq Agent & MCP Security Scan"
+description: "Static security and reliability scan for MCP servers and AI agents. Fails CI when the score is below a threshold or critical findings exist."
+author: "Litmiq"
+branding:
+  icon: "shield"
+  color: "purple"
+inputs:
+  path:
+    description: "Local path to scan"
+    required: false
+    default: "."
+  repo:
+    description: "Optional public GitHub repository (owner/repo) to scan instead of the local path"
+    required: false
+    default: ""
+  threshold:
+    description: "Minimum passing score (0-100)"
+    required: false
+    default: "70"
+  fail-on-critical:
+    description: "Fail if any critical finding is present"
+    required: false
+    default: "true"
+  github-token:
+    description: "Token used only when scanning a remote repo via --repo"
+    required: false
+    default: ""
+outputs:
+  score:
+    description: "Litmiq score (0-100)"
+    value: ${{ steps.scan.outputs.score }}
+  grade:
+    description: "Litmiq grade (A+ to F)"
+    value: ${{ steps.scan.outputs.grade }}
+  critical:
+    description: "Number of critical findings"
+    value: ${{ steps.scan.outputs.critical }}
+runs:
+  using: "composite"
+  steps:
+    - name: Run Litmiq scan
+      id: scan
+      shell: bash
+      env:
+        LITMIQ_PATH: ${{ inputs.path }}
+        LITMIQ_REPO: ${{ inputs.repo }}
+        LITMIQ_THRESHOLD: ${{ inputs.threshold }}
+        LITMIQ_FAIL_CRIT: ${{ inputs.fail-on-critical }}
+        GITHUB_TOKEN: ${{ inputs.github-token }}
+      run: |
+        args=(--threshold "$LITMIQ_THRESHOLD" --format all --json-out litmiq-report.json --md-out litmiq-report.md --badge-out litmiq-badge.svg)
+        if [ -n "$LITMIQ_REPO" ]; then args+=(--repo "$LITMIQ_REPO"); else args+=("$LITMIQ_PATH"); fi
+        if [ "$LITMIQ_FAIL_CRIT" != "true" ]; then args+=(--allow-critical); fi
+        python3 "$GITHUB_ACTION_PATH/litmiq_scan.py" "${args[@]}"
