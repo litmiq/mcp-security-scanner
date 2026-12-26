@@ -11,7 +11,7 @@ const fs = require("fs");
 const path = require("path");
 const { spawnSync } = require("child_process");
 
-const VERSION = "1.2.0";
+const VERSION = "1.3.0";
 const API = "https://litmiq.com/api/scan?repo=";
 const LEVEL = { critical: "error", high: "error", medium: "warning", low: "note" };
 const SEV = { critical: "9.5", high: "8.0", medium: "5.5", low: "2.0" };
@@ -22,6 +22,7 @@ function usage() {
 Usage:
   litmiq-scan <owner/repo | https://github.com/owner/repo>   scan a public GitHub repository
   litmiq-scan [path]                                         scan a local directory (requires python3)
+  litmiq-scan inventory [--org-token TOKEN]                  list the MCP servers on this computer (see inventory --help)
 
 Options:
   --threshold N     minimum passing score, 0-100 (default 70)
@@ -149,6 +150,7 @@ function scanLocal(target, o) {
 
 async function main() {
   const argv = process.argv.slice(2);
+  if (argv[0] === "inventory") return require("../lib/inventory-cli.js").main(argv.slice(1), { version: VERSION, script: __filename });
   const o = { threshold: 70, json: false, sarif: false, jsonOut: null, sarifOut: null, allowCritical: false, noFail: false };
   let target = null;
   for (let i = 0; i < argv.length; i++) {

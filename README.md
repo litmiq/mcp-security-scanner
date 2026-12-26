@@ -23,7 +23,7 @@ It reads TypeScript, JavaScript, Python and Go source plus repository metadata. 
 # .pre-commit-config.yaml
 repos:
   - repo: https://github.com/litmiq/mcp-security-scanner
-    rev: v1.1.2
+    rev: v1.3.0
     hooks:
       - id: litmiq-mcp-scan
 ```
@@ -112,7 +112,7 @@ Exit code 1 means the score is below the threshold or a critical finding is pres
 Install from this repository (Python 3.9 or newer, no dependencies):
 
 ```bash
-pip install "litmiq @ git+https://github.com/litmiq/mcp-security-scanner@v1.2.0"
+pip install "litmiq @ git+https://github.com/litmiq/mcp-security-scanner@v1.3.0"
 litmiq-scan .                                  # scan the current directory
 litmiq-scan modelcontextprotocol/servers       # scan a public GitHub repository
 litmiq-scan owner/repo --remote                # scan through the public Litmiq API
@@ -122,17 +122,25 @@ litmiq-scan . --format sarif --sarif-out litmiq-results.sarif
 With Node.js 18 or newer, the npm package scans public GitHub repositories through the free Litmiq scan API, and local directories with the bundled scanner (needs Python 3):
 
 ```bash
-npx --package=https://litmiq.com/cli/litmiq-scan-1.1.0.tgz litmiq-scan modelcontextprotocol/servers
+npx --package=https://github.com/litmiq/mcp-security-scanner/releases/download/v1.3.0/litmiq-scan-1.3.0.tgz litmiq-scan modelcontextprotocol/servers
 ```
 
 The Python package installs both `litmiq` and `litmiq-scan`, which run the same scanner.
+
+## List the MCP servers on a computer
+
+`litmiq inventory` lists the MCP servers set up in Claude, Cursor, VS Code, Codex, Gemini CLI and other AI apps on a computer, with risky settings marked. It sends nothing unless your company gave you an enrollment token and you agree to the report it shows. Values of environment variables, headers, tokens, arguments and file paths are never sent. See [INVENTORY.md](INVENTORY.md) for every field, and for a company rollout.
+
+```bash
+npx -y --package=https://github.com/litmiq/mcp-security-scanner/releases/download/v1.3.0/litmiq-scan-1.3.0.tgz litmiq inventory
+```
 
 ## pre-commit
 
 ```yaml
 repos:
   - repo: https://github.com/litmiq/mcp-security-scanner
-    rev: v1.2.0
+    rev: v1.3.0
     hooks:
       - id: litmiq-scan
 ```

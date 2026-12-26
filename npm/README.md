@@ -22,6 +22,10 @@ Public GitHub repositories are scanned through the free, keyless Litmiq scan API
 
 Findings are static pattern-based review signals, not proof of exploitability and not a certification.
 
+## MCP servers on this computer
+
+`litmiq inventory` lists the MCP servers in the AI apps on this computer. Nothing is sent without an enrollment token from your company and your yes. Every field is listed in [INVENTORY.md](https://github.com/litmiq/mcp-security-scanner/blob/main/INVENTORY.md).
+
 - Integrations: https://litmiq.com/integrations
 - Security Index: https://litmiq.com/directory/
 - Source: https://github.com/litmiq/mcp-security-scanner

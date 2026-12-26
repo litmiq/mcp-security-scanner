@@ -14,7 +14,7 @@ Findings are static pattern-based review signals, not proof of exploitability.
 """
 import argparse, datetime, hashlib, json, os, posixpath, re, sys, urllib.error, urllib.parse, urllib.request
 
-__version__ = "1.2.0"
+__version__ = "1.3.0"
 HERE = os.path.dirname(os.path.abspath(__file__))
 if HERE not in sys.path:
     sys.path.insert(0, HERE)
@@ -262,8 +262,11 @@ def main(argv=None):
 
 
 def cli():
+    if sys.argv[1:2] == ["inventory"]:      # litmiq inventory: MCP servers on this computer
+        import litmiq_inventory
+        sys.exit(litmiq_inventory.main(sys.argv[2:], __version__))
     main()
 
 
 if __name__ == "__main__":
-    main()
+    cli()

@@ -1,6 +1,6 @@
 {
   "name": "litmiq-scan",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "description": "Command-line security scan for public MCP server and AI agent repositories, powered by Litmiq. Grades A+ to F and exits non-zero below a threshold.",
   "keywords": [
     "mcp",
@@ -10,7 +10,9 @@
     "scanner",
     "sarif",
     "cli",
-    "litmiq"
+    "litmiq",
+    "mcp-inventory",
+    "shadow-ai"
   ],
   "homepage": "https://litmiq.com/integrations",
   "bugs": {
@@ -24,10 +26,12 @@
   "license": "MIT",
   "author": "Litmiq",
   "bin": {
-    "litmiq-scan": "bin/litmiq-scan.js"
+    "litmiq-scan": "bin/litmiq-scan.js",
+    "litmiq": "bin/litmiq-scan.js"
   },
   "files": [
     "bin",
+    "lib",
     "scanner",
     "README.md",
     "LICENSE"
